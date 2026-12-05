@@ -10,7 +10,6 @@ from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
-
 router = APIRouter(prefix="/api", tags=["业务资源"])
 
 
@@ -94,5 +93,17 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(
+        entry_id,
+        payload.action.strip(),
+        remark=payload.remark,
+        values=payload.values,
+    )
+    return ActionResult(ok=entry is not None, message=message, entry=entry)
+
+
+@router.put("/{module}/{entry_id}", response_model=ActionResult)
+def update_entry(module: str, entry_id: int, payload: EntryPayload) -> ActionResult:
+    service = require_service(module)
+    entry, message = service.update_entry(entry_id, payload.values)
     return ActionResult(ok=entry is not None, message=message, entry=entry)

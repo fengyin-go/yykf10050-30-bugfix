@@ -65,11 +65,23 @@ class BaseModuleService:
         self.after_create(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self,
+        entry_id: int,
+        action: str,
+        remark: str | None = None,
+        values: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            return self._run_action(entry_id, action, remark=remark, values=values)
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(
+        self,
+        entry_id: int,
+        action: str,
+        remark: str | None = None,
+        values: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
@@ -89,6 +101,25 @@ class BaseModuleService:
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
         self.after_action(entry, action)
         return entry, f"{self.ENTITY}已{action}"
+
+    def update_entry(
+        self, entry_id: int, values: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str]:
+        """更新登记字段；业务模块可通过 after_update 触发状态联动。"""
+        with store.edit(self.MODULE):
+            entry = store.find(self.MODULE, entry_id)
+            if entry is None:
+                return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
+            allowed = {
+                field: value
+                for field, value in (values or {}).items()
+                if field in self.LIST_FIELDS and value is not None
+            }
+            if not allowed:
+                return entry, "没有可更新的登记字段"
+            entry.update(allowed)
+            self.after_update(entry, allowed)
+            return entry, f"{self.ENTITY}登记信息已更新"
 
     def domain_snapshot(self) -> dict[str, Any]:
         """返回本模块的状态统计与业务对象，供其他模块读取。"""
@@ -111,4 +142,7 @@ class BaseModuleService:
         pass
 
     def after_action(self, entry, action):
+        pass
+
+    def after_update(self, entry, values):
         pass

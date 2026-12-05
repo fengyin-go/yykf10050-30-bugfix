@@ -71,6 +71,49 @@ npm run dev
 | 批量审核 | `batch` | 批量审核 | 批次编号、合同数量、审核进度 |
 | 审核报告 | `report` | 审核报告 | 报告编号、合同编号、风险汇总 |
 
+## 复核凭据与报告签发（本次修复/增强）
+
+人工复核与审核报告不再是纯状态字段流转，而是围绕**不可变签字凭据**和**报告采用依据**建立核对链：
+
+- 人工复核登记时可填写 `意见方`（甲/乙）、`风险等级`（当时等级）、`证据材料`。
+- 执行「复核确认」会冻结一份签字凭据（`凭据编号` 如 `CR0004-V1`，含意见、结论、等级、证据、签字人、时间），追加到该复核的 `signatures` 历史。
+- **已签保护**：复核处于「已确认」时，普通「提交确认」及其重送只记录送达轨迹，状态与原凭据不变；「已撤回」之后到达的旧提交重送同样被忽略，不会生成待签意见。
+- **合法撤回**：「撤回记录」把当前有效凭据标记为 `已撤回`（记录撤回时间/原因），旧凭据与全部轨迹保留可回查；通过 `POST /api/review/{id}/correct` 补充新证据/更正意见后再「复核确认」，生成新版本凭据（如 `CR0004-V2`）。
+- 报告草稿通过 `POST /api/report/{id}/adopt` 把每条意见绑定到**具体凭据编号**；`POST /api/report/{id}/verify` 与 `GET /api/report/{id}/credential-check` 用绑定凭据回查复核实际签字（存在性、撤回状态、意见/等级快照一致性）。
+- `POST /api/report/{id}/reopen` 可整份草稿重开复核：所有采用项（含未受影响的乙）变为「需重新核对」，须用 `/recheck` 或再次 `/adopt`/`/verify` 在同一报告留痕后才能签发。
+- 签发走 `POST /api/report/{id}/issue`（或通用动作 `报告确认`）：任一采用凭据已撤回/不一致、或重开轮次未重新核对，即返回 `ok:false` 并阻止签发；通过后生成不可变签发版本（`issuances`，编号如 `BG0007-V1`），快照中每条引用都带凭据编号、当时等级、当时意见与核对记录。此后复核撤回/重签都不会改写已签发版本。
+- 只引用未受影响意见（如乙）的独立报告，在甲撤回/重办期间始终可以正常核对与签发。
+
+工作台前端在「人工复核」页提供签字凭据回查与「补充证据并重签」面板，在「审核报告」页提供采用凭据、逐项核对、整份重开、签发与签发版本回查面板（带 `data-testid`，可直接用于验收）。
+
+### 验收剧本与测试
+
+- 端到端 HTTP 走查（50 项断言，覆盖任务描述的完整甲乙剧本与两条续办分支）：
+
+```bash
+cd backend
+WORKBENCH_DB=/tmp/accept.sqlite3 .venv/bin/uvicorn app.main:app --port 8000 &
+.venv/bin/python scripts/acceptance_scenario.py --base-url http://127.0.0.1:8000
+```
+
+- 领域服务层场景测试：`cd backend && .venv/bin/pytest tests/test_review_report_flow.py -v`
+- 全量后端测试：`cd backend && .venv/bin/pytest tests/ -q`
+- 前端类型检查与构建：`cd frontend && npm run typecheck && npm run build`
+
+新增/扩展接口（均在统一 `{ ok, message, entry }` 契约下）：
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| GET | `/api/review/{id}/credentials` | 回查全部签字版本、提交/重送与更正轨迹 |
+| POST | `/api/review/{id}/correct` | 补充新证据/更正意见，重新打开待签 |
+| GET | `/api/report/{id}/credential-check` | 只读核对报告采用凭据与实际签字 |
+| POST | `/api/report/{id}/adopt` | 采用/续办更新一份复核凭据（`review_id`/`复核编号`/`意见方` 定位，可带 `凭据编号`） |
+| POST | `/api/report/{id}/verify` | 全量核对并留痕（续办核对） |
+| POST | `/api/report/{id}/recheck` | 重开后对单个采用项重新核对 |
+| POST | `/api/report/{id}/reopen` | 整份草稿重开复核 |
+| POST | `/api/report/{id}/issue` | 按采用凭据核对后签发 |
+| PUT | `/api/{module}/{id}` | 通用登记字段更新 |
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。
